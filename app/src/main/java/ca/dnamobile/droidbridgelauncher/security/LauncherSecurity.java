@@ -35,7 +35,7 @@ public final class LauncherSecurity {
 
     public static boolean hasValidMicrosoftSession(@Nullable AccountStore.Account account) {
         return account != null
-                && account.isMicrosoftAccount()
+                && (account.isMicrosoftAccount() || account.isElyByAccount())
                 && account.hasMinecraftSession()
                 && !isBlank(account.minecraftAccessToken)
                 && !"0".equals(account.minecraftAccessToken.trim())
@@ -84,7 +84,7 @@ public final class LauncherSecurity {
 
     /** A demo account: Microsoft sign-in without Java Edition (plays Minecraft's demo only). */
     public static boolean isDemoAccount(@Nullable AccountStore.Account account) {
-        return account != null && account.isMicrosoftAccount() && account.isDemoAccount();
+        return account != null && (account.isMicrosoftAccount() || account.isElyByAccount()) && account.isDemoAccount();
     }
 
     public static void requireOfficialBuild(@NonNull Context context) {

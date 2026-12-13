@@ -448,6 +448,7 @@ public final class AccountStore {
     public static final class Account {
         public static final String TYPE_MICROSOFT = "microsoft";
         public static final String TYPE_OFFLINE = "offline";
+    public static final String TYPE_ELYBY = "elyby";
 
         public final String accountType;
         public final String accountId;
@@ -613,7 +614,11 @@ public final class AccountStore {
             return TYPE_OFFLINE.equals(accountType);
         }
 
-        public boolean isMicrosoftAccount() {
+        public boolean isElyByAccount() {
+        return TYPE_ELYBY.equals(type);
+    }
+
+    public boolean isMicrosoftAccount() {
             return TYPE_MICROSOFT.equals(accountType);
         }
 
