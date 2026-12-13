@@ -155,6 +155,21 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".auth.ElyByOAuthCallbackActivity"
+            android:exported="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="droidbridge"
+                    android:host="ely-auth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
+
         <!-- Main launcher flow. -->
         <activity
             android:name=".SplashActivity"

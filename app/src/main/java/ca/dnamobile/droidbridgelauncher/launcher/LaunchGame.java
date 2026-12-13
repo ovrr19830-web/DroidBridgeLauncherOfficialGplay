@@ -1982,8 +1982,10 @@ public final class LaunchGame {
         }
 
         boolean microsoft = false;
+        boolean elyBy = false;
         try {
             microsoft = account.isMicrosoftAccount() && account.hasMinecraftSession();
+            elyBy = account.isElyByAccount() && account.hasMinecraftSession();
         } catch (Throwable ignored) {
         }
 
@@ -1993,7 +1995,8 @@ public final class LaunchGame {
         } catch (Throwable ignored) {
         }
         if (demo) return "Microsoft demo (" + name + ")";
-        return microsoft ? "Microsoft (" + name + ")" : "Offline (" + name + ")";
+        if (microsoft) return "Microsoft (" + name + ")";
+        return elyBy ? "Ely.by (" + name + ")" : "Offline (" + name + ")";
     }
     @NonNull
     private static String getLauncherVersionLabel(@NonNull Context context) {

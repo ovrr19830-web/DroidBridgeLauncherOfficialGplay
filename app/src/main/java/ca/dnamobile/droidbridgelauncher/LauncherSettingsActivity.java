@@ -11557,6 +11557,11 @@ public final class LauncherSettingsActivity extends ControllerNavigationActivity
             return;
         }
 
+        if (account != null && account.isElyByAccount()) {
+            binding.textAccountStatus.setText(getString(R.string.status_ely_signed_in, account.getBestDisplayName()));
+            return;
+        }
+
         if (activeMicrosoft) {
             binding.textAccountStatus.setText(getString(R.string.status_signed_in, account.getBestDisplayName()));
             return;

@@ -93,6 +93,7 @@ import ca.dnamobile.droidbridgelauncher.controls.GameImeViewportController;
 import ca.dnamobile.droidbridgelauncher.controls.TouchControlsLayoutData;
 import ca.dnamobile.droidbridgelauncher.controls.TouchControlsOverlay;
 import ca.dnamobile.droidbridgelauncher.controls.TouchControlsStore;
+import ca.dnamobile.droidbridgelauncher.auth.ElyByOAuth;
 import ca.dnamobile.droidbridgelauncher.data.AccountStore;
 import ca.dnamobile.droidbridgelauncher.fancymenu.MicrosoftAuthConfigPersonal;
 import ca.dnamobile.droidbridgelauncher.fancymenu.MicrosoftAuthManagerPersonal;
@@ -8563,7 +8564,7 @@ public class GameActivity extends AppCompatActivity {
         if (binding != null) {
             binding.textStatus.setVisibility(View.VISIBLE);
         }
-        appendStatus("Checking Microsoft account login before launch...");
+        appendStatus("Checking Minecraft account login before launch...");
 
         AccountStore store = getAccountStoreForPreflight();
         if (store == null) {
@@ -8583,10 +8584,8 @@ public class GameActivity extends AppCompatActivity {
 
         AccountStore.Account microsoftAccount = resolveMicrosoftAccountForPreflight(activeAccount);
         if (microsoftAccount == null) {
-            // Do not contact Microsoft (or offer a bypass) when no authenticated
-            // Microsoft identity exists. Offline profile creation stays disabled.
             finishMicrosoftAccountSessionPreflight(PreLaunchMicrosoftSessionResult.warning(
-                    "No verified Microsoft account is active. Sign in through Settings. "
+                    "No verified Minecraft account is active. Sign in through Settings. "
                             + "Offline/local accounts are not supported."
             ));
             return;
@@ -8598,26 +8597,26 @@ public class GameActivity extends AppCompatActivity {
         // Minecraft profile service cannot verify that token.
         if (LauncherSecurity.canLaunchWithMicrosoftAccount(this, microsoftAccount)) {
             String name = trimForDialog(microsoftAccount.getBestDisplayName(), 70);
-            appendStatus("Saved Microsoft account: " + name + " (offline-play authorization present).");
+            String provider = microsoftAccount.isElyByAccount() ? "Ely.by" : "Microsoft";
+            appendStatus("Saved " + provider + " account: " + name + " (offline-play authorization present).");
             if (!hasValidatedInternetConnection()) {
                 LauncherLogManager.append("GameActivity: network not validated; requesting explicit offline launch consent");
                 finishMicrosoftAccountSessionPreflight(PreLaunchMicrosoftSessionResult.connectivityUnavailable(
                         "No working internet connection is available, so DroidBridge cannot "
-                                + "confirm the current Microsoft/Minecraft session.\n\n"
-                                + "Previously verified Microsoft account: " + name + "."
+                                + "confirm the current Minecraft account session.\n\n"
+                                + "Previously verified " + provider + " account: " + name + "."
                 ));
                 return;
             }
             appendStatus("Checking saved Minecraft session online...");
-            // Check only the already-saved Minecraft session; do not start the slow
-            // Microsoft -> Xbox -> Minecraft refresh chain on every launch.
+            // Validate only the saved provider session; refresh only when rejected.
             // The watchdog prevents an unreachable service from hanging the game.
             armMicrosoftPreflightTimeout();
             final AccountStore.Account savedAccount = microsoftAccount;
             Thread thread = new Thread(() -> {
                 PreLaunchMicrosoftSessionResult result = checkMicrosoftAccountSession(savedAccount);
                 runOnUiThread(() -> finishMicrosoftAccountSessionPreflight(result));
-            }, "DroidBridgeMicrosoftSessionCheck");
+            }, "DroidBridgeAccountSessionCheck");
             thread.setDaemon(true);
             thread.start();
             return;
@@ -8627,7 +8626,7 @@ public class GameActivity extends AppCompatActivity {
         // entitlement. Detect that immediately instead of waiting for a timeout.
         if (!hasValidatedInternetConnection()) {
             finishMicrosoftAccountSessionPreflight(PreLaunchMicrosoftSessionResult.connectivityUnavailable(
-                    "Internet access is required to verify this Microsoft account at least once "
+                    "Internet access is required to verify this Minecraft account at least once "
                             + "on this installation. Connect to the internet and sign in again."
             ));
             return;
@@ -8643,7 +8642,7 @@ public class GameActivity extends AppCompatActivity {
             return;
         }
 
-        appendStatus("First-time secure activation: verifying Microsoft account online...");
+        appendStatus("First-time secure activation: verifying Minecraft account online...");
         // This path is only reached when no usable, device-bound entitlement exists.
         // Guard the callback as well: a slow response after timeout may save the
         // account, but must not restart an abandoned launch attempt.
@@ -8683,9 +8682,9 @@ public class GameActivity extends AppCompatActivity {
         cancelMicrosoftPreflightTimeout();
         microsoftPreflightTimeoutRunnable = () -> {
             if (!microsoftAccountPreflightPending || exiting || isFinishing() || isDestroyed()) return;
-            LauncherLogManager.append("GameActivity: Microsoft session preflight timed out; offering Proceed/Cancel");
+            LauncherLogManager.append("GameActivity: account session preflight timed out; offering Proceed/Cancel");
             finishMicrosoftAccountSessionPreflight(PreLaunchMicrosoftSessionResult.warning(
-                    "The Microsoft/Minecraft session check timed out. "
+                    "The Minecraft account session check timed out. "
                             + "If you previously verified this account, you may proceed with "
                             + "singleplayer; multiplayer/Realms may require a new sign-in."
             ));
@@ -8805,7 +8804,46 @@ public class GameActivity extends AppCompatActivity {
         if (result.refreshRequired && !microsoftAccountPreflightRefreshAttempted) {
             microsoftAccountPreflightRefreshAttempted = true;
 
-            if (microsoftAuthManager != null
+            AccountStore.Account active = null;
+            try {
+                AccountStore store = getAccountStoreForPreflight();
+                active = store != null ? store.load() : null;
+            } catch (Throwable throwable) {
+                Logging.e("GameActivity", "Unable to load account for session refresh", throwable);
+            }
+            if (active != null && active.isElyByAccount()) {
+                if (!hasValidatedInternetConnection()) {
+                    result = PreLaunchMicrosoftSessionResult.connectivityUnavailable(
+                            "The saved Ely.by session expired, but there is no validated internet "
+                                    + "connection available to refresh it."
+                    );
+                } else {
+                    appendStatus("Saved Ely.by session expired; refreshing it securely...");
+                    armMicrosoftPreflightTimeout();
+                    final AccountStore.Account savedElyAccount = active;
+                    Thread thread = new Thread(() -> {
+                        PreLaunchMicrosoftSessionResult refreshResult;
+                        try {
+                            ElyByOAuth.refreshAccount(this, savedElyAccount);
+                            refreshResult = PreLaunchMicrosoftSessionResult.ok(
+                                    "Ely.by account refreshed and verified. Continuing launch..."
+                            );
+                        } catch (Throwable throwable) {
+                            Logging.e("GameActivity", "Ely.by account refresh failed", throwable);
+                            refreshResult = PreLaunchMicrosoftSessionResult.warning(
+                                    "The saved Ely.by session expired and could not be refreshed. "
+                                            + "Sign in again through Settings.\n\n"
+                                            + friendlyThrowableMessage(throwable)
+                            );
+                        }
+                        PreLaunchMicrosoftSessionResult finalRefreshResult = refreshResult;
+                        runOnUiThread(() -> finishMicrosoftAccountSessionPreflight(finalRefreshResult));
+                    }, "DroidBridgeElyBySessionRefresh");
+                    thread.setDaemon(true);
+                    thread.start();
+                    return;
+                }
+            } else if (microsoftAuthManager != null
                     && MicrosoftAuthConfigPersonal.isConfigured()
                     && hasValidatedInternetConnection()) {
                 appendStatus("Saved Minecraft session expired; refreshing Microsoft account automatically...");
@@ -8842,11 +8880,20 @@ public class GameActivity extends AppCompatActivity {
     @NonNull
     private PreLaunchMicrosoftSessionResult checkMicrosoftAccountSession(@Nullable AccountStore.Account account) {
         if (account == null) {
-            return PreLaunchMicrosoftSessionResult.warning("No Microsoft account is active. Sign in to launch.");
+            return PreLaunchMicrosoftSessionResult.warning("No Minecraft account is active. Sign in to launch.");
+        }
+
+        if (account.isElyByAccount()) {
+            if (!account.hasMinecraftSession() || isNullOrBlank(account.minecraftAccessToken)) {
+                return PreLaunchMicrosoftSessionResult.refreshRequired(
+                        "The saved Ely.by account needs a fresh Minecraft access token."
+                );
+            }
+            return validateElyByProfileToken(account);
         }
 
         if (!account.isMicrosoftAccount() || !account.hasMinecraftSession()) {
-            return PreLaunchMicrosoftSessionResult.warning("Offline/local accounts are no longer supported. Sign in with Microsoft.");
+            return PreLaunchMicrosoftSessionResult.warning("Offline/local accounts are no longer supported. Sign in with Microsoft or Ely.by.");
         }
 
         if (account.isDemoAccount()) {
@@ -8867,10 +8914,65 @@ public class GameActivity extends AppCompatActivity {
 
     @Nullable
     private AccountStore.Account resolveMicrosoftAccountForPreflight(@Nullable AccountStore.Account account) {
-        if (account != null && account.isMicrosoftAccount() && account.hasMinecraftSession()) {
+        if (account != null
+                && (account.isMicrosoftAccount() || account.isElyByAccount())
+                && account.hasMinecraftSession()) {
             return account;
         }
         return null;
+    }
+
+    @NonNull
+    private PreLaunchMicrosoftSessionResult validateElyByProfileToken(@NonNull AccountStore.Account account) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(
+                    "https://account.ely.by/api/mojang/services/minecraft/profile"
+            ).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Authorization", "Bearer " + account.minecraftAccessToken);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setUseCaches(false);
+
+            int code = connection.getResponseCode();
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                return PreLaunchMicrosoftSessionResult.refreshRequired(
+                        "The saved Ely.by Minecraft session token was rejected (HTTP " + code + ")."
+                );
+            }
+            if (code < 200 || code >= 300) {
+                return PreLaunchMicrosoftSessionResult.warning(
+                        "DroidBridge could not verify the saved Ely.by session before launch (HTTP "
+                                + code + "). You can continue, but multiplayer may not work correctly."
+                );
+            }
+
+            JSONObject profile = new JSONObject(readHttpErrorBody(connection));
+            String profileId = profile.optString("id", "");
+            String expectedId = account.minecraftUuid == null
+                    ? ""
+                    : account.minecraftUuid.replace("-", "");
+            if (!profileId.matches("(?i)[0-9a-f]{32}")
+                    || !profileId.equalsIgnoreCase(expectedId)
+                    || !profile.optString("name", "").matches("[A-Za-z0-9_]{3,16}")) {
+                return PreLaunchMicrosoftSessionResult.warning(
+                        "Ely.by returned a profile that does not match the saved launcher account."
+                );
+            }
+            return PreLaunchMicrosoftSessionResult.ok("Ely.by account session verified.");
+        } catch (Throwable throwable) {
+            String message = "DroidBridge could not contact Ely.by to verify the saved session. "
+                    + "You can continue for local play, but servers may fail if the token is expired.\n\n"
+                    + "Issue: " + friendlyThrowableMessage(throwable);
+            if (isConnectivityFailure(throwable)) {
+                return PreLaunchMicrosoftSessionResult.connectivityUnavailable(message);
+            }
+            return PreLaunchMicrosoftSessionResult.warning(message);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
     }
 
     @NonNull
@@ -8961,27 +9063,30 @@ public class GameActivity extends AppCompatActivity {
         configureWindow();
 
         boolean canContinueOffline = false;
+        String provider = "Minecraft";
         try {
             AccountStore.Account saved = new AccountStore(this).load();
             canContinueOffline = LauncherSecurity.canLaunchWithMicrosoftAccount(this, saved);
+            if (saved != null && saved.isElyByAccount()) provider = "Ely.by";
+            else if (saved != null && saved.isMicrosoftAccount()) provider = "Microsoft";
         } catch (Throwable ignored) {
         }
         String message = (canContinueOffline
-                ? "Your previously verified Microsoft account is saved on this device, "
+                ? "Your previously verified " + provider + " account is saved on this device, "
                         + "but its CURRENT online login status could not be confirmed.\n\n"
-                : "A Microsoft/Minecraft account must be successfully verified on this "
+                : "A Minecraft account must be successfully verified on this "
                         + "installation before offline singleplayer can be used.\n\n")
                 + result.message
                 + (canContinueOffline
-                        ? "\n\nProceed launches Minecraft using the saved Microsoft profile. "
+                        ? "\n\nProceed launches Minecraft using the saved " + provider + " profile. "
                                 + "Multiplayer and Realms may require a fresh login."
                         : "\n\nProceed is unavailable until sign-in succeeds. "
                                 + "Your existing worlds and instances are not affected.");
 
         microsoftAccountPreflightAwaitingDecision = true;
         AlertDialog dialog = LauncherDialogStyle.builder(this)
-                .setTitle(canContinueOffline ? "Microsoft login could not be verified"
-                        : "Microsoft login required")
+                .setTitle(canContinueOffline ? provider + " login could not be verified"
+                        : "Minecraft login required")
                 .setMessage(message)
                 .setNegativeButton("Cancel launch", null)
                 .setNeutralButton("Open Settings", null)
@@ -9024,7 +9129,7 @@ public class GameActivity extends AppCompatActivity {
                     AccountStore.Account current = null;
                     try { current = new AccountStore(this).load(); } catch (Throwable ignored) {}
                     if (!LauncherSecurity.canLaunchWithMicrosoftAccount(this, current)) {
-                        appendStatus("Microsoft offline-play authorization is no longer valid.");
+                        appendStatus("Minecraft account offline-play authorization is no longer valid.");
                         dialog.dismiss();
                         microsoftAccountPreflightAwaitingDecision = false;
                         exiting = true;
@@ -9034,7 +9139,9 @@ public class GameActivity extends AppCompatActivity {
                     microsoftAccountPreflightAcceptedAfterWarning = true;
                     microsoftAccountPreflightCompleted = true;
                     microsoftAccountPreflightAwaitingDecision = false;
-                    appendStatus("Proceeding with previously verified Microsoft account (offline singleplayer).");
+                    String provider = current != null && current.isElyByAccount() ? "Ely.by" : "Minecraft";
+                    appendStatus("Proceeding with previously verified " + provider
+                            + " account (offline singleplayer).");
                     dialog.dismiss();
                     continueLaunchAfterMicrosoftAccountPreflight();
                 });
@@ -9042,7 +9149,7 @@ public class GameActivity extends AppCompatActivity {
         });
 
         dialog.setOnCancelListener(dialogInterface -> {
-            appendStatus("Microsoft login warning dismissed. Launch canceled.");
+            appendStatus("Minecraft account warning dismissed. Launch canceled.");
             microsoftAccountPreflightAwaitingDecision = false;
             exiting = true;
             finish();

@@ -131,10 +131,10 @@ public final class JavaLaunchBuilder {
         }
 
         if (isSameLaunchAccount(requestedAccount, storedAccount)
-                && storedAccount.isMicrosoftAccount()
+                && (storedAccount.isMicrosoftAccount() || storedAccount.isElyByAccount())
                 && !isNullOrBlank(storedAccount.minecraftAccessToken)) {
             if (!safeEquals(requestedAccount.minecraftAccessToken, storedAccount.minecraftAccessToken)) {
-                Logging.i(TAG, "Using refreshed Microsoft account from AccountStore for launch arguments.");
+                Logging.i(TAG, "Using refreshed online account from AccountStore for launch arguments.");
             }
             return storedAccount;
         }
@@ -1833,7 +1833,7 @@ public final class JavaLaunchBuilder {
         String playerName = resolvePlayerName();
         boolean hasMinecraftSession = hasValidMinecraftSession();
         if (!hasMinecraftSession && !LauncherSecurity.allowsOfflineProfileAuth()) {
-            throw new SecurityException("A valid Microsoft/Minecraft account is required to launch Minecraft.");
+            throw new SecurityException("A valid Minecraft account is required to launch Minecraft.");
         }
 
         boolean customSkinEnabled = !hasMinecraftSession && isCustomSkinEnabledForLaunch(playerName);
@@ -1860,10 +1860,10 @@ public final class JavaLaunchBuilder {
             // bearer token makes BTA fall back to a generated Player### identity,
             // which also breaks the Microsoft skin/profile association.
             authSession = "token:" + accessToken + ":" + authUuid;
-            Logging.i(TAG, "Using legacy BTA auth_session wrapper for Microsoft profile " + playerName);
+            Logging.i(TAG, "Using legacy BTA auth_session wrapper for online profile " + playerName);
         }
         String xuid = hasMinecraftSession && !isNullOrBlank(account.xuid) ? account.xuid : "";
-        String userType = hasMinecraftSession ? "msa" : "legacy";
+        String userType = hasMinecraftSession && account.isMicrosoftAccount() ? "msa" : "legacy";
 
         values.put("${auth_player_name}", playerName);
         values.put("${version_name}", versionId);
@@ -1897,7 +1897,10 @@ public final class JavaLaunchBuilder {
         values.put("${classpath_separator}", ":");
         values.put("${classpath}", classPath);
 
-        Logging.i(TAG, "Launch account mode=" + (customSkinEnabled ? "custom_skin" : (hasMinecraftSession ? "microsoft" : "offline"))
+        String accountMode = hasMinecraftSession
+                ? (account.isElyByAccount() ? "elyby" : "microsoft")
+                : (customSkinEnabled ? "custom_skin" : "offline");
+        Logging.i(TAG, "Launch account mode=" + accountMode
                 + " player=" + playerName
                 + " uuid=" + authUuid
                 + " userType=" + userType
@@ -1925,7 +1928,7 @@ public final class JavaLaunchBuilder {
 
     private boolean hasValidMinecraftSession() {
         return account != null
-                && account.isMicrosoftAccount()
+                && (account.isMicrosoftAccount() || account.isElyByAccount())
                 && !isNullOrBlank(account.minecraftAccessToken)
                 && !isNullOrBlank(account.minecraftName)
                 && !isNullOrBlank(account.minecraftUuid);
@@ -2076,6 +2079,9 @@ public final class JavaLaunchBuilder {
         if (cached != null && cached.isFile()) {
             return cached;
         }
+        if (account.isElyByAccount()) {
+            return null;
+        }
 
         try {
             if (AccountSkinCache.cacheMicrosoftSkin(context, account)) {
@@ -2199,6 +2205,10 @@ public final class JavaLaunchBuilder {
     }
 
     private void addCustomSkinAuthlibInjectorIfNeeded(@NonNull ArrayList<String> args) {
+        if (account != null && account.isElyByAccount() && hasValidMinecraftSession()) {
+            stopActiveOfflineSkinServer();
+            return;
+        }
         String playerName = resolvePlayerName();
         OfflineSkinProfile profile = resolveOfflineSkinProfile(playerName);
         if (profile == null || !profile.enabled || profile.skinFile == null || !profile.skinFile.isFile()) {
@@ -2238,11 +2248,13 @@ public final class JavaLaunchBuilder {
     }
 
     private File resolveAuthlibInjectorJar() {
+        LibPath.refresh();
         File fromLibPath = readLibPathFileField("AUTHLIB_INJECTOR");
         if (fromLibPath != null && fromLibPath.isFile()) return fromLibPath;
 
         File[] candidates = new File[]{
                 new File(PathManager.DIR_FILE, "authlib-injector.jar"),
+                new File(PathManager.DIR_FILE, "other_login/authlib-injector.jar"),
                 new File(PathManager.DIR_FILE, "authlib-injector/authlib-injector.jar"),
                 new File(PathManager.DIR_FILE, "components/authlib-injector.jar"),
                 new File(PathManager.DIR_FILE, "components/authlib-injector/authlib-injector.jar"),
@@ -2415,7 +2427,16 @@ public final class JavaLaunchBuilder {
         ArrayList<String> args = new ArrayList<>();
 
         addLegacySkinProxyIfNeeded(args, versionJson);
-        addCustomSkinAuthlibInjectorIfNeeded(args);
+        if (account != null && account.isElyByAccount() && hasValidMinecraftSession()) {
+            File authlibInjector = resolveAuthlibInjectorJar();
+            if (authlibInjector == null || !authlibInjector.isFile()) {
+                throw new IllegalStateException("authlib-injector.jar is required to launch an Ely.by account.");
+            }
+            args.add("-javaagent:" + authlibInjector.getAbsolutePath() + "=https://authserver.ely.by/");
+            args.add("-Dauthlibinjector.side=client");
+        } else {
+            addCustomSkinAuthlibInjectorIfNeeded(args);
+        }
 
         int launchWidth = resolveLaunchWidth();
         int launchHeight = resolveLaunchHeight();

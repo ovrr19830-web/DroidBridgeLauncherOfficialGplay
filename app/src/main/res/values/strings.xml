@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DroidBridge</string>
-    <string name="status_signed_out">Microsoft account: not connected</string>
+    <string name="status_signed_out">No account connected</string>
     <string name="status_signed_in">Microsoft account: %1$s</string>
+    <string name="status_ely_signed_in">Ely.by account: %1$s</string>
     <string name="button_sign_in">Sign in</string>
+    <string name="button_sign_in_ely">Sign in with Ely.by</string>
     <string name="button_sign_out">Sign out</string>
     <string name="msg_configure_client_id">Microsoft sign-in is missing its OAuth client ID. Add MICROSOFT_CLIENT_ID to local.properties or use the DroidBridge default client ID in app/build.gradle.</string>
     <string name="msg_sign_in_success">Sign-in completed.</string>
+    <string name="msg_ely_sign_in_success">Ely.by account connected.</string>
+    <string name="msg_ely_sign_in_failed">Ely.by sign-in could not be completed. Please try again.</string>
     <string name="msg_sign_out_success">Signed out.</string>
     <string name="version_section_title">Minecraft versions</string>
     <string name="version_section_desc">Choose a version type, pick a version from the list on the right, then install it.</string>

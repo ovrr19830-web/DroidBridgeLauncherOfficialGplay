@@ -68,8 +68,28 @@ public final class AccountStore {
     public void save(@NonNull Account account) {
         if (account.isMicrosoftAccount()) {
             saveMicrosoftAccount(account);
+        } else if (account.isElyByAccount()) {
+            saveElyByAccount(account);
         } else {
             saveOfflineAccount(account);
+        }
+    }
+
+    public void saveElyByAccount(@NonNull Account account) {
+        if (!account.isElyByAccount()
+                || !notEmpty(account.accessToken)
+                || !notEmpty(account.minecraftName)
+                || !notEmpty(account.minecraftUuid)) {
+            throw new SecurityException("A verified Ely.by account profile is required.");
+        }
+        if (LauncherSecurity.isHardenedBuild()) {
+            InstallEntitlementVault.issue(context, account);
+        }
+        boolean stored = preferences.edit()
+                .putString(KEY_ACCOUNT_JSON, account.toJson().toString())
+                .commit();
+        if (!stored) {
+            throw new IllegalStateException("Could not store the Ely.by account.");
         }
     }
 
@@ -100,7 +120,6 @@ public final class AccountStore {
                 .putBoolean(KEY_MICROSOFT_LOGIN_COMPLETED_ONCE, true)
                 .commit();
         if (!stored) {
-            InstallEntitlementVault.clear(context);
             throw new IllegalStateException("Could not store verified Microsoft account state.");
         }
     }
@@ -295,7 +314,7 @@ public final class AccountStore {
     }
 
     private void saveActiveOnly(@NonNull Account account) {
-        if (!account.isMicrosoftAccount()) {
+        if (!account.isMicrosoftAccount() && !account.isElyByAccount()) {
             throw new SecurityException("Offline profiles have been removed.");
         }
         preferences.edit()
@@ -306,7 +325,7 @@ public final class AccountStore {
     @Nullable
     public Account load() {
         Account active = readAccount(KEY_ACCOUNT_JSON);
-        if (active != null && active.isMicrosoftAccount()) return active;
+        if (active != null && (active.isMicrosoftAccount() || active.isElyByAccount())) return active;
         // Older versions could save a local/offline account as the active profile.
         // Ignore it and recover the last Microsoft account without deleting user data.
         Account remembered = readAccount(KEY_LAST_MICROSOFT_ACCOUNT_JSON);
@@ -448,7 +467,7 @@ public final class AccountStore {
     public static final class Account {
         public static final String TYPE_MICROSOFT = "microsoft";
         public static final String TYPE_OFFLINE = "offline";
-    public static final String TYPE_ELYBY = "elyby";
+        public static final String TYPE_ELYBY = "elyby";
 
         public final String accountType;
         public final String accountId;
@@ -615,10 +634,10 @@ public final class AccountStore {
         }
 
         public boolean isElyByAccount() {
-        return TYPE_ELYBY.equals(type);
-    }
+            return TYPE_ELYBY.equals(accountType);
+        }
 
-    public boolean isMicrosoftAccount() {
+        public boolean isMicrosoftAccount() {
             return TYPE_MICROSOFT.equals(accountType);
         }
 

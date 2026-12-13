@@ -57,10 +57,7 @@ public final class LauncherSecurity {
         return false;
     }
 
-    /**
-     * A remembered *Microsoft* profile may play while disconnected, but only if
-     * the device has a valid, signer-bound receipt for that exact Minecraft UUID.
-     */
+    /** A remembered online profile may play offline only with a signer-bound receipt for its UUID. */
     public static boolean canLaunchWithMicrosoftAccount(
             @NonNull Context context,
             @Nullable AccountStore.Account account
@@ -101,7 +98,7 @@ public final class LauncherSecurity {
         requireOfficialBuild(context);
         if (!canLaunchWithMicrosoftAccount(context, account)) {
             throw new SecurityException(
-                    "A verified Microsoft/Minecraft account is required to " + action
+                    "A verified Minecraft account is required to " + action
                             + ". Sign in again if upgrading from an older build."
             );
         }
@@ -124,13 +121,13 @@ public final class LauncherSecurity {
 
         if (!hasValidMicrosoftSession(account)) {
             throw new SecurityException(
-                    "A live Microsoft/Minecraft account is required to " + action + "."
+                    "A live Minecraft account is required to " + action + "."
             );
         }
         if (BuildConfig.HARDENED_BUILD && !account.isDemoAccount()
                 && !InstallEntitlementVault.hasValidEntitlementForAccount(context, account)) {
             throw new SecurityException(
-                    "This install has not completed its verified Microsoft/Minecraft activation."
+                    "This install has not completed its verified Minecraft account activation."
             );
         }
         return account;

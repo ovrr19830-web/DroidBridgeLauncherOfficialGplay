@@ -464,6 +464,16 @@
             android:text="@string/button_sign_in" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/buttonSignInEly"
+            android:elevation="0dp"
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/button_sign_in_ely" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonSignOut"
             android:elevation="0dp"
             android:stateListAnimator="@null"

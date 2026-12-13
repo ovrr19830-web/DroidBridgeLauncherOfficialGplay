@@ -65,6 +65,7 @@ import ca.dnamobile.droidbridgelauncher.fancymenu.MicrosoftAuthManagerPersonal;
 import ca.dnamobile.droidbridgelauncher.modmanager.ModManagerTools;
 import ca.dnamobile.droidbridgelauncher.controls.ControlsMain;
 import ca.dnamobile.droidbridgelauncher.data.AccountStore;
+import ca.dnamobile.droidbridgelauncher.auth.ElyByOAuth;
 import ca.dnamobile.droidbridgelauncher.data.model.MinecraftVersion;
 import ca.dnamobile.droidbridgelauncher.databinding.ActivityMainBinding;
 import ca.dnamobile.droidbridgelauncher.feature.log.Logging;
@@ -245,6 +246,9 @@ public class MainActivity extends ControllerNavigationActivity {
             return;
         }
 
+        if ("ca.dnamobile.droidbridgelauncher.ELY_SIGN_IN_COMPLETE".equals(intent.getAction())) {
+            refreshAccountUiFromStore();
+        }
         PathManager.initContextConstants(this);
         captureShortcutLaunchIntent(intent);
         refreshInstancesAndRebind(true);
@@ -466,6 +470,13 @@ public class MainActivity extends ControllerNavigationActivity {
         }
 
         binding.buttonSignIn.setOnClickListener(view -> signInWithMicrosoftThen(null));
+        binding.buttonSignInEly.setOnClickListener(view -> {
+            try {
+                ElyByOAuth.start(this);
+            } catch (Exception e) {
+                Toast.makeText(this, R.string.msg_ely_sign_in_failed, Toast.LENGTH_LONG).show();
+            }
+        });
         binding.buttonSignOut.setOnClickListener(view -> showSignOutConfirmationDialog());
     }
 
@@ -3427,6 +3438,8 @@ public class MainActivity extends ControllerNavigationActivity {
 
         binding.buttonSignIn.setVisibility(signedIn ? View.GONE : View.VISIBLE);
         binding.buttonSignIn.setEnabled(!signedIn);
+        binding.buttonSignInEly.setVisibility(signedIn ? View.GONE : View.VISIBLE);
+        binding.buttonSignInEly.setEnabled(!signedIn);
         binding.buttonSignOut.setVisibility(signedIn ? View.VISIBLE : View.GONE);
         binding.buttonSignOut.setEnabled(signedIn);
 
@@ -3442,8 +3455,11 @@ public class MainActivity extends ControllerNavigationActivity {
         String name = account.displayName;
         if (isNullOrBlank(name)) name = account.minecraftName;
         if (isNullOrBlank(name)) name = account.email;
-        if (isNullOrBlank(name)) name = "Microsoft Player";
-        binding.textAccountStatus.setText(getString(R.string.status_signed_in, name));
+        if (isNullOrBlank(name)) name = account.isElyByAccount() ? "Ely.by Player" : "Microsoft Player";
+        binding.textAccountStatus.setText(getString(
+                account.isElyByAccount() ? R.string.status_ely_signed_in : R.string.status_signed_in,
+                name
+        ));
     }
 
     private static boolean isNullOrBlank(@Nullable String value) {

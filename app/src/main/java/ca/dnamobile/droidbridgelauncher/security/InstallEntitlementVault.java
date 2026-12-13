@@ -22,7 +22,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Iterator;
 import java.util.Locale;
+
+import org.json.JSONObject;
 
 import javax.crypto.KeyGenerator;
 import javax.crypto.Mac;
@@ -32,11 +35,11 @@ import ca.dnamobile.droidbridgelauncher.BuildConfig;
 import ca.dnamobile.droidbridgelauncher.data.AccountStore;
 
 /**
- * Install-bound proof that a real Microsoft/Minecraft sign-in completed once.
+ * Install-bound proof that a real online Minecraft account sign-in completed once.
  *
  * The receipt is authenticated with a non-exportable Android Keystore HMAC key and
  * is also bound to the APK's current signing certificate. It intentionally contains
- * no Microsoft access or refresh token. The key is not backed up and disappears on
+ * no access or refresh token. The key is not backed up and disappears on
  * uninstall, so copying SharedPreferences to a fresh/re-signed install does not grant
  * offline access.
  */
@@ -53,6 +56,7 @@ public final class InstallEntitlementVault {
     private static final String KEY_ISSUED_AT = "issued_at";
     private static final String KEY_NONCE = "nonce";
     private static final String KEY_MAC = "mac";
+    private static final String KEY_RECEIPTS = "account_receipts";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -61,8 +65,8 @@ public final class InstallEntitlementVault {
 
     public static void issue(@NonNull Context context, @NonNull AccountStore.Account account) {
         Context appContext = context.getApplicationContext();
-        if (!isVerifiedMicrosoftAccount(account)) {
-            throw new IllegalArgumentException("A verified Microsoft/Minecraft account is required to issue offline access.");
+        if (!isVerifiedMinecraftAccount(account)) {
+            throw new IllegalArgumentException("A verified Minecraft account is required to issue offline access.");
         }
 
         if (BuildConfig.HARDENED_BUILD && !AppSignatureVerifier.isExpectedSignature(appContext)) {
@@ -77,15 +81,17 @@ public final class InstallEntitlementVault {
             String canonical = canonical(appContext, signer, uuid, issuedAt, nonce);
             String mac = base64(hmac(getOrCreateKey(), canonical.getBytes(StandardCharsets.UTF_8)));
 
-            boolean stored = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putInt(KEY_SCHEMA, SCHEMA)
-                    .putString(KEY_SIGNER, signer)
-                    .putString(KEY_UUID, uuid)
-                    .putLong(KEY_ISSUED_AT, issuedAt)
-                    .putString(KEY_NONCE, nonce)
-                    .putString(KEY_MAC, mac)
-                    .commit();
+            SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            JSONObject receipts = new JSONObject(preferences.getString(KEY_RECEIPTS, "{}"));
+            JSONObject receipt = new JSONObject();
+            receipt.put(KEY_SCHEMA, SCHEMA);
+            receipt.put(KEY_SIGNER, signer);
+            receipt.put(KEY_UUID, uuid);
+            receipt.put(KEY_ISSUED_AT, issuedAt);
+            receipt.put(KEY_NONCE, nonce);
+            receipt.put(KEY_MAC, mac);
+            receipts.put(uuid, receipt);
+            boolean stored = preferences.edit().putString(KEY_RECEIPTS, receipts.toString()).commit();
             if (!stored) {
                 throw new IllegalStateException("Could not store the offline entitlement receipt.");
             }
@@ -104,32 +110,31 @@ public final class InstallEntitlementVault {
             }
 
             SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            if (preferences.getInt(KEY_SCHEMA, -1) != SCHEMA) return false;
+            if (isValidReceipt(
+                    appContext,
+                    preferences.getString(KEY_SIGNER, ""),
+                    preferences.getString(KEY_UUID, ""),
+                    preferences.getLong(KEY_ISSUED_AT, 0L),
+                    preferences.getString(KEY_NONCE, ""),
+                    preferences.getString(KEY_MAC, ""),
+                    preferences.getInt(KEY_SCHEMA, -1)
+            )) return true;
 
-            String signer = safe(preferences.getString(KEY_SIGNER, ""));
-            String uuid = normalizeUuid(preferences.getString(KEY_UUID, ""));
-            long issuedAt = preferences.getLong(KEY_ISSUED_AT, 0L);
-            String nonce = safe(preferences.getString(KEY_NONCE, ""));
-            String storedMac = safe(preferences.getString(KEY_MAC, ""));
-
-            if (signer.isEmpty() || uuid.length() != 32 || issuedAt <= 0L || nonce.isEmpty() || storedMac.isEmpty()) {
-                return false;
+            JSONObject receipts = new JSONObject(preferences.getString(KEY_RECEIPTS, "{}"));
+            Iterator<String> uuids = receipts.keys();
+            while (uuids.hasNext()) {
+                JSONObject receipt = receipts.optJSONObject(uuids.next());
+                if (receipt != null && isValidReceipt(
+                        appContext,
+                        receipt.optString(KEY_SIGNER, ""),
+                        receipt.optString(KEY_UUID, ""),
+                        receipt.optLong(KEY_ISSUED_AT, 0L),
+                        receipt.optString(KEY_NONCE, ""),
+                        receipt.optString(KEY_MAC, ""),
+                        receipt.optInt(KEY_SCHEMA, -1)
+                )) return true;
             }
-
-            String currentSigner = AppSignatureVerifier.getCurrentSignerSetDigest(appContext);
-            if (!MessageDigest.isEqual(
-                    signer.getBytes(StandardCharsets.UTF_8),
-                    currentSigner.getBytes(StandardCharsets.UTF_8))) {
-                return false;
-            }
-
-            SecretKey key = getExistingKey();
-            if (key == null) return false;
-
-            String canonical = canonical(appContext, signer, uuid, issuedAt, nonce);
-            byte[] expectedMac = hmac(key, canonical.getBytes(StandardCharsets.UTF_8));
-            byte[] actualMac = Base64.decode(storedMac, Base64.NO_WRAP);
-            return MessageDigest.isEqual(expectedMac, actualMac);
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
@@ -143,18 +148,76 @@ public final class InstallEntitlementVault {
             @NonNull Context context,
             @Nullable AccountStore.Account account
     ) {
-        if (!isVerifiedMicrosoftAccount(account) || !hasValidEntitlement(context)) return false;
+        if (!isVerifiedMinecraftAccount(account)) return false;
         try {
-            String receiptUuid = normalizeUuid(context.getApplicationContext()
-                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .getString(KEY_UUID, ""));
             String accountUuid = normalizeUuid(account.minecraftUuid);
-            return !accountUuid.isEmpty() && MessageDigest.isEqual(
-                    accountUuid.getBytes(StandardCharsets.UTF_8),
-                    receiptUuid.getBytes(StandardCharsets.UTF_8));
+            if (accountUuid.isEmpty()) return false;
+
+            Context appContext = context.getApplicationContext();
+            if (BuildConfig.HARDENED_BUILD && !AppSignatureVerifier.isExpectedSignature(appContext)) {
+                return false;
+            }
+            SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            JSONObject receipts = new JSONObject(preferences.getString(KEY_RECEIPTS, "{}"));
+            JSONObject receipt = receipts.optJSONObject(accountUuid);
+            if (receipt != null
+                    && accountUuid.equals(normalizeUuid(receipt.optString(KEY_UUID, "")))
+                    && isValidReceipt(
+                    appContext,
+                    receipt.optString(KEY_SIGNER, ""),
+                    receipt.optString(KEY_UUID, ""),
+                    receipt.optLong(KEY_ISSUED_AT, 0L),
+                    receipt.optString(KEY_NONCE, ""),
+                    receipt.optString(KEY_MAC, ""),
+                    receipt.optInt(KEY_SCHEMA, -1)
+            )) return true;
+
+            String legacyUuid = normalizeUuid(preferences.getString(KEY_UUID, ""));
+            return accountUuid.equals(legacyUuid) && isValidReceipt(
+                    appContext,
+                    preferences.getString(KEY_SIGNER, ""),
+                    preferences.getString(KEY_UUID, ""),
+                    preferences.getLong(KEY_ISSUED_AT, 0L),
+                    preferences.getString(KEY_NONCE, ""),
+                    preferences.getString(KEY_MAC, ""),
+                    preferences.getInt(KEY_SCHEMA, -1)
+            );
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static boolean isValidReceipt(
+            @NonNull Context context,
+            @Nullable String signerValue,
+            @Nullable String uuidValue,
+            long issuedAt,
+            @Nullable String nonceValue,
+            @Nullable String macValue,
+            int schema
+    ) throws Exception {
+        if (schema != SCHEMA) return false;
+        String signer = safe(signerValue);
+        String uuid = normalizeUuid(uuidValue);
+        String nonce = safe(nonceValue);
+        String storedMac = safe(macValue);
+        if (signer.isEmpty() || uuid.length() != 32 || issuedAt <= 0L || nonce.isEmpty() || storedMac.isEmpty()) {
+            return false;
+        }
+
+        String currentSigner = AppSignatureVerifier.getCurrentSignerSetDigest(context);
+        if (!MessageDigest.isEqual(
+                signer.getBytes(StandardCharsets.UTF_8),
+                currentSigner.getBytes(StandardCharsets.UTF_8))) {
+            return false;
+        }
+
+        SecretKey key = getExistingKey();
+        if (key == null) return false;
+        String canonical = canonical(context, signer, uuid, issuedAt, nonce);
+        byte[] expectedMac = hmac(key, canonical.getBytes(StandardCharsets.UTF_8));
+        byte[] actualMac = Base64.decode(storedMac, Base64.NO_WRAP);
+        return MessageDigest.isEqual(expectedMac, actualMac);
     }
 
     public static void clear(@NonNull Context context) {
@@ -212,9 +275,9 @@ public final class InstallEntitlementVault {
         return SCHEMA + "|" + context.getPackageName() + "|" + signer + "|" + uuid + "|" + issuedAt + "|" + nonce;
     }
 
-    private static boolean isVerifiedMicrosoftAccount(@Nullable AccountStore.Account account) {
+    private static boolean isVerifiedMinecraftAccount(@Nullable AccountStore.Account account) {
         return account != null
-                && account.isMicrosoftAccount()
+                && (account.isMicrosoftAccount() || account.isElyByAccount())
                 && account.hasMinecraftSession()
                 && !safe(account.minecraftAccessToken).isEmpty()
                 && !"0".equals(safe(account.minecraftAccessToken))
